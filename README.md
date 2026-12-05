@@ -1,36 +1,29 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Cream North Owner Dashboard
 
-## Getting Started
+The owner portal uses Supabase Auth for email/password sign-in and reads staff, menu, sales, and booking records through the authenticated Supabase client. Row-level security remains enabled; the browser uses only the Supabase publishable key.
 
-First, run the development server:
+## Configure Supabase
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Set these public values in `.env.local`:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Keep the Supabase service-role key and payment-provider secrets server-only. Never prefix them with `NEXT_PUBLIC_` or import them into client components.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The owner must have a Supabase Auth account and a matching `profiles` row whose `id` is the Auth user ID and whose `role` is `owner` or `admin`. Account creation is intentionally not exposed in the portal.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Allow the app’s reset-password callback in Supabase Auth URL configuration, for example `http://localhost:3000/reset-password` for local development and the corresponding production URL.
 
-## Learn More
+Apply each migration in `supabase/migrations/` once, in timestamp order, using the Supabase SQL Editor. If the staff migration was already applied, apply only the newer profile grant migration. Its grant allows authenticated users to query `profiles`; the existing own-profile RLS policy still limits visible rows. The staff migration allows active admins, as determined by `is_active_staff_admin()`, to read staff rows; it does not grant writes or bypass RLS.
 
-To learn more about Next.js, take a look at the following resources:
+## Run locally
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm install
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Run `npm run lint` and `npm run build -- --webpack` to validate changes on Windows.
