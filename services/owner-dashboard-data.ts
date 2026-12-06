@@ -230,6 +230,7 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
         pendingReview: isPendingReview(item.status),
         reviewStatus: approvalStatus,
         reviewAction: "menu" as const,
+        reviewNeedsPublish: !item.is_available,
         cells: [
           item.name,
           item.category ?? "Uncategorized",

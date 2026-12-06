@@ -29,6 +29,7 @@ export type DashboardRow = {
   pendingReview?: boolean;
   reviewStatus?: string;
   reviewAction?: "menu" | "sale" | "price-request";
+  reviewNeedsPublish?: boolean;
   staff?: StaffRow;
 };
 

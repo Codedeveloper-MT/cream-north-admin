@@ -133,7 +133,10 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
             onReview={section === "Menu" || section === "Sales" || section === "Bookings" ? (id, type, decision) => {
               const action = type === "menu" ? "review-menu" : type === "sale" ? "review-sale" : type === "price-request" ? "review-price-request" : "review-booking";
               const target = type === "menu" ? "Menu item" : type === "sale" ? "Sale" : type === "price-request" ? "Price request" : "Booking";
-              void runMutation({ action, id, decision }, `${target} ${decision}.`);
+              const successMessage = type === "menu"
+                ? decision === "approved" ? "Menu item published and available to customers." : "Menu item rejected and removed from the customer menu."
+                : `${target} ${decision}.`;
+              void runMutation({ action, id, decision }, successMessage);
             } : undefined}
           />}
           {active === "Reports" && <Reports data={data} onExport={downloadOrdersReport} onSavePdf={() => window.print()} />}

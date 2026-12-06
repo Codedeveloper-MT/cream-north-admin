@@ -284,7 +284,7 @@ async function disableAllStaff(admin: Supabase) {
 async function reviewItem(admin: Supabase, mutation: Extract<OwnerMutation, { action: "review-menu" | "review-sale" }>) {
   const update = mutation.action === "review-sale"
     ? { status: mutation.decision, is_on_sale: mutation.decision === "approved" }
-    : { status: mutation.decision };
+    : { status: mutation.decision, is_available: mutation.decision === "approved" };
   const { data, error } = await admin
     .from("menu_items")
     .update(update)
