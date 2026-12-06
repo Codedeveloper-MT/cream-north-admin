@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { FormEvent } from "react";
 import type { DashboardData, DashboardRow, DataSectionName, StaffRow } from "@/lib/owner-dashboard/types";
 import { sectionInfo } from "@/lib/owner-dashboard/types";
@@ -99,21 +100,47 @@ export function DataSection({
   query: string;
   onEditStaff?: (staff: StaffRow) => void;
   onSetStaffActive?: (staff: StaffRow | null, active: boolean) => void;
-  onReview?: (id: string, type: "menu" | "sale", decision: "approved" | "rejected") => void;
+  onReview?: (id: string, type: "menu" | "sale" | "price-request" | "booking", decision: "approved" | "rejected") => void;
 }) {
+  const [reviewFilter, setReviewFilter] = useState<"all" | "pending" | "approved" | "rejected">("pending");
   const columns = sectionInfo[section].columns;
   const hasStatusColumn = section !== "Orders";
+  const reviewableSection = section === "Menu" || section === "Sales";
+  const sectionLabel = section === "Menu" ? "menu" : "sales";
+  const reviewFilterOptions = [
+    { value: "all", label: section === "Menu" ? "All menu" : "All sales", count: rows.length },
+    { value: "pending", label: "Needs approval", count: rows.filter((row) => row.pendingReview).length },
+    { value: "approved", label: "Approved", count: rows.filter((row) => row.reviewStatus === "approved").length },
+    { value: "rejected", label: "Rejected", count: rows.filter((row) => row.reviewStatus === "rejected").length },
+  ] as const;
+  const visibleRows = !reviewableSection || reviewFilter === "all"
+    ? rows
+    : rows.filter((row) => reviewFilter === "pending"
+      ? row.pendingReview
+      : row.reviewStatus === reviewFilter);
   return <section className="panel data-panel">
     <div className="data-toolbar">
-      <div><strong>{error ? "Data unavailable" : `${rows.length} ${rows.length === 1 ? "record" : "records"}`}</strong><span>Synced from Supabase</span></div>
+      <div><strong>{error ? "Data unavailable" : `${visibleRows.length} ${visibleRows.length === 1 ? "record" : "records"}`}</strong><span>Synced from Supabase</span></div>
       {section === "Staff" && onSetStaffActive && <button className="outline-button" type="button" onClick={() => onSetStaffActive(null, false)}>Disable all staff</button>}
+      {reviewableSection && <div className="review-filter-group" role="group" aria-label={`Filter ${sectionLabel} by approval status`}>
+        {reviewFilterOptions.map((option) => <button
+          key={option.value}
+          className={`review-filter${reviewFilter === option.value ? " active" : ""}`}
+          type="button"
+          aria-pressed={reviewFilter === option.value}
+          onClick={() => setReviewFilter(option.value)}
+        >{option.label} <span>{option.count}</span></button>)}
+      </div>}
     </div>
-    {error ? <DataError message={error} /> : <><div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{section === "Staff" && <th>ACTIONS</th>}</tr></thead><tbody>{rows.map((row) => <tr key={row.id}>{row.cells.map((cell, cellIndex) => {
+    {error ? <DataError message={error} /> : <><div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{section === "Staff" && <th>ACTIONS</th>}</tr></thead><tbody>{visibleRows.map((row) => <tr key={row.id}>{row.cells.map((cell, cellIndex) => {
       const isLast = cellIndex === row.cells.length - 1;
       const isStatus = hasStatusColumn && isLast;
       const isAmount = section === "Orders" && isLast;
-      const hasReviewActions = isLast && (section === "Menu" || section === "Sales");
-      return <td key={`${cell}-${cellIndex}`}>{cellIndex === 0 ? <><span className="row-avatar">{cell.split(/\s+/).map((word) => word[0]).join("").slice(0, 2)}</span><span className="table-primary">{cell}</span></> : isStatus ? <span className={`status-pill table-status ${statusClass(cell)}`}><i />{cell}</span> : <span className={isAmount ? "amount-cell" : "muted-cell"}>{cell}</span>}{hasReviewActions && <div className="review-actions"><button className="table-action" type="button" disabled={row.reviewStatus === "approved"} onClick={() => onReview?.(row.id, section === "Menu" ? "menu" : "sale", "approved")}>Approve</button><button className="table-action table-action-danger" type="button" disabled={row.reviewStatus === "rejected"} onClick={() => onReview?.(row.id, section === "Menu" ? "menu" : "sale", "rejected")}>Reject</button></div>}</td>;
+      const canReviewItem = section === "Menu" || section === "Sales";
+      const canReviewBooking = section === "Bookings" && row.pendingReview;
+      const hasReviewActions = isLast && (canReviewItem || canReviewBooking);
+      const reviewType = row.reviewAction ?? (section === "Menu" ? "menu" : section === "Sales" ? "sale" : "booking");
+      return <td key={`${cell}-${cellIndex}`}>{cellIndex === 0 ? <><span className="row-avatar">{cell.split(/\s+/).map((word) => word[0]).join("").slice(0, 2)}</span><span className="table-primary">{cell}</span></> : isStatus ? <span className={`status-pill table-status ${statusClass(cell)}`}><i />{cell}</span> : <span className={isAmount ? "amount-cell" : "muted-cell"}>{cell}</span>}{hasReviewActions && <div className="review-actions"><button className="table-action" type="button" disabled={canReviewItem && row.reviewStatus === "approved"} onClick={() => onReview?.(row.id, reviewType, "approved")}>Approve</button><button className="table-action table-action-danger" type="button" disabled={canReviewItem && row.reviewStatus === "rejected"} onClick={() => onReview?.(row.id, reviewType, "rejected")}>Reject</button></div>}</td>;
     })}
       {section === "Staff" && onEditStaff && onSetStaffActive && <td className="row-actions"><button className="table-action" type="button" onClick={() => {
         if (row.staff) onEditStaff(row.staff);
@@ -122,7 +149,7 @@ export function DataSection({
       }}>Disable</button><button className="table-action" type="button" disabled={row.staff?.is_active} onClick={() => {
         if (row.staff) onSetStaffActive(row.staff, true);
       }}>Enable</button></td>}
-    </tr>)}</tbody></table>{rows.length === 0 && <div className="empty-search">{query ? `No results for “${query}”.` : `No ${section.toLowerCase()} records found.`}</div>}</div><div className="table-pagination"><span>Showing <strong>{rows.length}</strong> records {section === "Menu" ? query ? "· matching menu items" : "· full menu" : "· latest 500"}</span></div></>}
+    </tr>)}</tbody></table>{visibleRows.length === 0 && <div className="empty-search">{query ? `No results for “${query}”.` : reviewableSection && reviewFilter !== "all" ? `No ${reviewFilter === "pending" ? `${sectionLabel} need approval` : `${reviewFilter} ${sectionLabel}`} found.` : `No ${section.toLowerCase()} records found.`}</div>}</div><div className="table-pagination"><span>Showing <strong>{visibleRows.length}</strong> records {reviewableSection ? reviewFilter === "all" ? query ? "· matching records" : `· all ${sectionLabel} statuses` : `· ${reviewFilter === "pending" ? "awaiting approval" : reviewFilter}` : "· latest 500"}</span></div></>}
   </section>;
 }
 

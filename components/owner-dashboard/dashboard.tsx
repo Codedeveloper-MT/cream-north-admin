@@ -29,7 +29,7 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
   const [mutationMessage, setMutationMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
   const section = getDashboardSectionName(active);
   const rows = useMemo(() => section ? getSectionRows(section, data) : [], [section, data]);
-  const pendingReviewCounts = useMemo(() => getPendingReviewCounts(data.menu), [data.menu]);
+  const pendingReviewCounts = useMemo(() => getPendingReviewCounts(data.menu, data.bookings, data.priceRequests), [data.menu, data.bookings, data.priceRequests]);
   const filteredRows = useMemo(() => rows.filter((row) => row.cells.some((cell) => cell.toLowerCase().includes(query.toLowerCase()))), [rows, query]);
   const ownerName = profile.full_name || profile.email || "Owner";
   const initials = ownerName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
@@ -95,7 +95,7 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
         <div className="brand sidebar-brand"><span className="brand-mark"><Icon name="utensils" size={19} /></span><span>Cream North</span></div>
         <div className="workspace-label">OWNER WORKSPACE</div>
         <nav className="side-nav" aria-label="Owner navigation">
-          {navigation.map((item) => <button className={`nav-item${active === item.name ? " active" : ""}`} key={item.name} onClick={() => { setActive(item.name); setQuery(""); }}><Icon name={item.icon} size={19} /><span>{item.name}</span>{item.name === "Bookings" && <span className="nav-count">{data.bookings.length}</span>}{item.name === "Menu" && pendingReviewCounts.menu > 0 && <span className="nav-count" aria-label={`${pendingReviewCounts.menu} pending menu reviews`}>{pendingReviewCounts.menu}</span>}{item.name === "Sales" && pendingReviewCounts.sales > 0 && <span className="nav-count" aria-label={`${pendingReviewCounts.sales} pending sales reviews`}>{pendingReviewCounts.sales}</span>}</button>)}
+          {navigation.map((item) => <button className={`nav-item${active === item.name ? " active" : ""}`} key={item.name} onClick={() => { setActive(item.name); setQuery(""); }}><Icon name={item.icon} size={19} /><span>{item.name}</span>{item.name === "Bookings" && pendingReviewCounts.bookings > 0 && <span className="nav-count" aria-label={`${pendingReviewCounts.bookings} pending booking reviews`}>{pendingReviewCounts.bookings}</span>}{item.name === "Menu" && pendingReviewCounts.menu > 0 && <span className="nav-count" aria-label={`${pendingReviewCounts.menu} pending menu reviews`}>{pendingReviewCounts.menu}</span>}{item.name === "Sales" && pendingReviewCounts.sales > 0 && <span className="nav-count" aria-label={`${pendingReviewCounts.sales} pending sales reviews`}>{pendingReviewCounts.sales}</span>}</button>)}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-help"><div className="help-spark">✳</div><strong>Owner support</strong><p>Need a hand with your workspace?</p><a href="mailto:hello@creamnorth.com">Get in touch <Icon name="arrow" size={14} /></a></div>
@@ -130,9 +130,10 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
             query={query}
             onEditStaff={section === "Staff" ? setStaffForm : undefined}
             onSetStaffActive={section === "Staff" ? setStaffAccess : undefined}
-            onReview={section === "Menu" || section === "Sales" ? (id, type, decision) => {
-              const action = type === "menu" ? "review-menu" : "review-sale";
-              void runMutation({ action, id, decision }, `${type === "menu" ? "Menu item" : "Sale"} ${decision}.`);
+            onReview={section === "Menu" || section === "Sales" || section === "Bookings" ? (id, type, decision) => {
+              const action = type === "menu" ? "review-menu" : type === "sale" ? "review-sale" : type === "price-request" ? "review-price-request" : "review-booking";
+              const target = type === "menu" ? "Menu item" : type === "sale" ? "Sale" : type === "price-request" ? "Price request" : "Booking";
+              void runMutation({ action, id, decision }, `${target} ${decision}.`);
             } : undefined}
           />}
           {active === "Reports" && <Reports data={data} onExport={downloadOrdersReport} onSavePdf={() => window.print()} />}

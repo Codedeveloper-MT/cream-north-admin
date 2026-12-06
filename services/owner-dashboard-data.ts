@@ -4,7 +4,9 @@ import type {
   DashboardData,
   DashboardRow,
   DataSectionName,
+  BookingRow,
   MenuRow,
+  MenuItemPriceRequestRow,
   OrderRow,
   OwnerProfile,
   OwnerMutation,
@@ -14,7 +16,7 @@ import type {
 type Supabase = SupabaseClient<Database>;
 
 const zar = new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 2 });
-const menuFields = "id,name,description,price,category,is_available,status,regular_price,is_on_sale,promotion_type,promotion_note,promotion_start_date,promotion_end_date,created_at,updated_at";
+const priceRequestFields = "id,menu_item_id,requested_by,old_price,requested_price,status,reviewed_by,reviewed_at,created_at,is_sale,original_price,promotion_type,promotion_note,promotion_start_date,promotion_end_date";
 
 export const displayError = (error: unknown) => error instanceof Error ? error.message : "An unexpected error occurred.";
 export const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -24,26 +26,42 @@ export const dateTime = (value: string) => new Date(value).toLocaleString("en-ZA
 export const shortTime = (value: string) => value.slice(0, 5);
 
 async function loadAllMenuItems(client: Supabase): Promise<{ data: MenuRow[]; error: string | null }> {
-  const items: MenuRow[] = [];
+  const { data, error } = await client.auth.getSession();
+  if (error) return { data: [], error: `Could not verify your session: ${error.message}` };
+  if (!data.session) return { data: [], error: "Sign in again to load menu items." };
+
+  const response = await fetch("/api/owner/menu", {
+    headers: { Authorization: `Bearer ${data.session.access_token}` },
+    cache: "no-store",
+  });
+  const result = await response.json() as { items?: MenuRow[]; error?: string };
+  if (!response.ok) return { data: [], error: result.error || "Could not load menu from Supabase." };
+  if (!Array.isArray(result.items)) return { data: [], error: "The menu response from Supabase was invalid." };
+  return { data: result.items, error: null };
+}
+
+async function loadAllPriceRequests(client: Supabase): Promise<{ data: MenuItemPriceRequestRow[]; error: string | null }> {
+  const requests: MenuItemPriceRequestRow[] = [];
   const pageSize = 500;
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await client
-      .from("menu_items")
-      .select(menuFields)
+      .from("menu_item_price_requests")
+      .select(priceRequestFields)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(offset, offset + pageSize - 1);
     if (error) return { data: [], error: error.message };
-    items.push(...data);
-    if (data.length < pageSize) return { data: items, error: null };
+    requests.push(...data);
+    if (data.length < pageSize) return { data: requests, error: null };
   }
 }
 
 export async function loadDashboardData(client: Supabase): Promise<DashboardData> {
-  const [staffResult, orderResult, menuResult, bookingResult] = await Promise.all([
+  const [staffResult, orderResult, menuResult, priceRequestResult, bookingResult] = await Promise.all([
     client.from("staff_profiles").select("id,staff_number,full_name,email,phone_number,address,role,is_active,created_at").order("created_at", { ascending: false }).limit(500),
     client.from("customer_orders").select("id,order_number,customer_name,fulfillment_method,status,subtotal,delivery_fee,total_amount,payment_status,payment_method,created_at").order("created_at", { ascending: false }).limit(500),
     loadAllMenuItems(client),
+    loadAllPriceRequests(client),
     client.from("customer_bookings").select("id,booking_reference,customer_id,customer_name,customer_phone,customer_email,event_type,event_date,start_time,end_time,guest_count,venue,description,status,created_at").order("event_date", { ascending: false }).limit(500),
   ]);
 
@@ -52,8 +70,8 @@ export async function loadDashboardData(client: Supabase): Promise<DashboardData
   if (orderResult.error) errors.Orders = `Could not load orders: ${orderResult.error.message}`;
   if (menuResult.error) {
     errors.Menu = `Could not load menu: ${menuResult.error}`;
-    errors.Sales = `Could not load specials: ${menuResult.error}`;
   }
+  if (priceRequestResult.error) errors.Sales = `Could not load price requests: ${priceRequestResult.error}`;
   if (bookingResult.error) errors.Bookings = `Could not load bookings: ${bookingResult.error.message}`;
 
   let orderItems: DashboardData["orderItems"] = [];
@@ -70,6 +88,7 @@ export async function loadDashboardData(client: Supabase): Promise<DashboardData
     staff: staffResult.data ?? [],
     orders: orderResult.data ?? [],
     menu: menuResult.error ? [] : menuResult.data,
+    priceRequests: priceRequestResult.error ? [] : priceRequestResult.data,
     bookings: bookingResult.data ?? [],
     orderItems,
     errors,
@@ -110,13 +129,17 @@ function normalizedStatus(status: string) {
 
 function isPendingReview(status: string) {
   const value = normalizedStatus(status);
-  return value.startsWith("pending") || value.startsWith("awaiting_");
+  return value.startsWith("pending")
+    || value.startsWith("awaiting_")
+    || ["wait_for_approval", "waiting_for_approval", "waiting_approval"].includes(value);
 }
 
-export function getPendingReviewCounts(menu: MenuRow[]) {
+export function getPendingReviewCounts(menu: MenuRow[], bookings: BookingRow[], priceRequests: MenuItemPriceRequestRow[]) {
   return {
     menu: menu.filter((item) => isPendingReview(item.status)).length,
-    sales: menu.filter((item) => isSpecial(item) && isPendingReview(item.status)).length,
+    sales: menu.filter((item) => isSpecial(item) && isPendingReview(item.status)).length
+      + priceRequests.filter((request) => isPendingReview(request.status)).length,
+    bookings: bookings.filter((booking) => isPendingReview(booking.status)).length,
   };
 }
 
@@ -154,7 +177,7 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
     }));
   }
   if (section === "Sales") {
-    return data.menu.filter(isSpecial).map((item) => {
+    const specials = data.menu.filter(isSpecial).map((item) => {
       const oldPrice = item.regular_price;
       const price = oldPrice !== null && oldPrice !== item.price
         ? `${money(oldPrice)} → ${money(item.price)}`
@@ -163,6 +186,7 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
         id: item.id,
         pendingReview: isPendingReview(item.status),
         reviewStatus: normalizedStatus(item.status),
+        reviewAction: "sale" as const,
         cells: [
           item.name,
           item.promotion_note || item.promotion_type || "Weekly special",
@@ -172,6 +196,31 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
         ],
       };
     });
+    const menuItems = new Map(data.menu.map((item) => [item.id, item]));
+    const priceRequests = data.priceRequests.map((request) => {
+      const item = menuItems.get(request.menu_item_id);
+      const schedule = request.promotion_start_date && request.promotion_end_date
+        ? `${shortDate(request.promotion_start_date)} – ${shortDate(request.promotion_end_date)}`
+        : request.promotion_start_date
+          ? `From ${shortDate(request.promotion_start_date)}`
+          : request.promotion_end_date
+            ? `Until ${shortDate(request.promotion_end_date)}`
+            : `Requested ${shortDate(request.created_at)}`;
+      return {
+        id: request.id,
+        pendingReview: isPendingReview(request.status),
+        reviewStatus: normalizedStatus(request.status),
+        reviewAction: "price-request" as const,
+        cells: [
+          item?.name ?? "Menu item unavailable",
+          request.promotion_note || request.promotion_type || (request.is_sale ? "Sale price request" : "Price change request"),
+          `${money(request.old_price)} → ${money(request.requested_price)}`,
+          schedule,
+          approvalLabel(request.status),
+        ],
+      };
+    });
+    return [...specials, ...priceRequests];
   }
   if (section === "Menu") {
     return data.menu.map((item) => {
@@ -180,6 +229,7 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
         id: item.id,
         pendingReview: isPendingReview(item.status),
         reviewStatus: approvalStatus,
+        reviewAction: "menu" as const,
         cells: [
           item.name,
           item.category ?? "Uncategorized",
@@ -188,11 +238,13 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
           approvalLabel(approvalStatus),
         ],
       };
-    });
+    }).sort((first, second) => Number(Boolean(second.pendingReview)) - Number(Boolean(first.pendingReview)));
   }
   if (section === "Bookings") {
     return data.bookings.map((booking) => ({
       id: booking.id,
+      pendingReview: isPendingReview(booking.status),
+      reviewStatus: normalizedStatus(booking.status),
       cells: [booking.customer_name, `${shortDate(booking.event_date)} · ${shortTime(booking.start_time)}`, `${booking.guest_count} guests`, booking.venue, booking.status],
     }));
   }
@@ -220,7 +272,7 @@ export function getWeeklySeries(orders: OrderRow[]) {
 export function statusClass(status: string) {
   const value = normalizedStatus(status);
   if (["active", "available", "confirmed", "completed", "paid", "approved", "succeeded"].includes(value)) return "status-green";
-  if (value.startsWith("pending") || value.startsWith("awaiting_") || ["preparing", "arriving", "unavailable", "inactive", "disabled", "cancelled", "rejected", "paused", "expired"].includes(value)) return "status-amber";
+  if (value.startsWith("pending") || value.startsWith("awaiting_") || ["wait_for_approval", "waiting_for_approval", "waiting_approval", "preparing", "arriving", "unavailable", "inactive", "disabled", "cancelled", "rejected", "paused", "expired"].includes(value)) return "status-amber";
   return "status-blue";
 }
 

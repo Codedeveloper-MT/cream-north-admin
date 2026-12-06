@@ -52,10 +52,10 @@ function mutationValidationError(value: unknown): string | null {
     return null;
   }
   if (value.action === "disable-all-staff") return null;
-  if (value.action === "review-menu" || value.action === "review-sale") {
+  if (value.action === "review-menu" || value.action === "review-sale" || value.action === "review-booking" || value.action === "review-price-request") {
     return isUuid(value.id) && (value.decision === "approved" || value.decision === "rejected")
       ? null
-      : "Menu item ID or review decision is invalid.";
+      : "Record ID or review decision is invalid.";
   }
   return "Unknown mutation action.";
 }
@@ -296,6 +296,51 @@ async function reviewItem(admin: Supabase, mutation: Extract<OwnerMutation, { ac
   return Response.json({ ok: true });
 }
 
+function isAwaitingBookingApproval(status: string) {
+  const value = status.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return value.startsWith("pending")
+    || value.startsWith("awaiting_")
+    || ["wait_for_approval", "waiting_for_approval", "waiting_approval"].includes(value);
+}
+
+async function reviewBooking(admin: Supabase, mutation: Extract<OwnerMutation, { action: "review-booking" }>) {
+  const { data: booking, error: lookupError } = await admin
+    .from("customer_bookings")
+    .select("id,status")
+    .eq("id", mutation.id)
+    .maybeSingle();
+  if (lookupError) return jsonError(`Could not load booking status: ${lookupError.message}`, 500);
+  if (!booking) return jsonError("Booking was not found. Refresh and try again.", 404);
+  if (!isAwaitingBookingApproval(booking.status)) return jsonError("This booking is no longer waiting for approval.", 409);
+
+  const { data, error } = await admin
+    .from("customer_bookings")
+    .update({ status: mutation.decision })
+    .eq("id", mutation.id)
+    .eq("status", booking.status)
+    .select("id")
+    .maybeSingle();
+  if (error?.code === "23514") {
+    return jsonError("The booking status constraint does not allow approval decisions yet. Run 20261206163000_booking_and_price_request_reviews.sql in the Supabase SQL Editor.", 400);
+  }
+  if (error) return jsonError(`Could not review booking: ${error.message}`, 400);
+  if (!data) return jsonError("Booking status changed. Refresh and try again.", 409);
+  return Response.json({ ok: true });
+}
+
+async function reviewPriceRequest(admin: Supabase, mutation: Extract<OwnerMutation, { action: "review-price-request" }>, reviewerId: string) {
+  const { error } = await admin.rpc("review_menu_item_price_request", {
+    p_request_id: mutation.id,
+    p_decision: mutation.decision,
+    p_reviewed_by: reviewerId,
+  });
+  if (error) {
+    const status = error.code === "P0002" ? 404 : error.code === "P0001" ? 409 : 400;
+    return jsonError(`Could not review price request: ${error.message}`, status);
+  }
+  return Response.json({ ok: true });
+}
+
 export async function POST(request: Request) {
   const authorization = await getOwnerAndAdmin(request);
   if (!("admin" in authorization)) return jsonError(authorization.error, authorization.status);
@@ -310,10 +355,12 @@ export async function POST(request: Request) {
   if (validationError) return jsonError(validationError, 400);
   if (!validMutation(body)) return jsonError("The mutation could not be validated.", 400);
 
-  const { admin } = authorization;
+  const { admin, userId } = authorization;
   if (body.action === "create-staff") return createStaff(admin, body);
   if (body.action === "update-staff") return updateStaff(admin, body);
   if (body.action === "set-staff-active") return setStaffActive(admin, body.id, body.active);
   if (body.action === "disable-all-staff") return disableAllStaff(admin);
+  if (body.action === "review-booking") return reviewBooking(admin, body);
+  if (body.action === "review-price-request") return reviewPriceRequest(admin, body, userId);
   return reviewItem(admin, body);
 }

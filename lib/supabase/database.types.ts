@@ -44,6 +44,23 @@ export type Database = {
         created_at: string;
         updated_at: string;
       }>;
+      menu_item_price_requests: Table<{
+        id: string;
+        menu_item_id: string;
+        requested_by: string;
+        old_price: number;
+        requested_price: number;
+        status: string;
+        reviewed_by: string | null;
+        reviewed_at: string | null;
+        created_at: string;
+        is_sale: boolean;
+        original_price: number | null;
+        promotion_type: string | null;
+        promotion_note: string | null;
+        promotion_start_date: string | null;
+        promotion_end_date: string | null;
+      }>;
       customer_orders: Table<{
         id: string;
         order_number: string;
@@ -86,7 +103,16 @@ export type Database = {
       }>;
     };
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      review_menu_item_price_request: {
+        Args: {
+          p_request_id: string;
+          p_decision: string;
+          p_reviewed_by: string;
+        };
+        Returns: undefined;
+      };
+    };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };
