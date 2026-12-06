@@ -14,34 +14,6 @@ using (
   )
 );
 
-do $migration$
-declare
-  existing_check text;
-  existing_expression text;
-begin
-  select pg_get_constraintdef(oid)
-    into existing_check
-  from pg_constraint
-  where conrelid = 'public.customer_bookings'::regclass
-    and conname = 'customer_bookings_status_check'
-    and contype = 'c';
-
-  if existing_check is null or left(existing_check, 7) <> 'CHECK (' then
-    raise exception 'Could not find the customer_bookings_status_check constraint.';
-  end if;
-
-  existing_expression := substring(existing_check from 8 for char_length(existing_check) - 8);
-
-  execute 'alter table public.customer_bookings drop constraint customer_bookings_status_check';
-  execute format(
-    'alter table public.customer_bookings add constraint customer_bookings_status_check check ((%s) or status in (%L, %L))',
-    existing_expression,
-    'approved',
-    'rejected'
-  );
-end
-$migration$;
-
 create or replace function public.review_menu_item_price_request(
   p_request_id uuid,
   p_decision text,

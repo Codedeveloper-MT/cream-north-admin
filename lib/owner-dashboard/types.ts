@@ -35,7 +35,8 @@ export type DashboardRow = {
 
 export type OwnerMutation =
   | { action: "create-staff"; full_name: string; email: string; password: string; address: string; phone_number: string | null; role: string }
-  | { action: "update-staff"; id: string; full_name: string; email: string; address: string; phone_number: string | null; role: string }
+  | { action: "update-staff"; id: string; full_name: string; email: string; address: string; phone_number: string | null; role: string; password?: string }
+  | { action: "delete-staff"; id: string }
   | { action: "set-staff-active"; id: string; active: boolean }
   | { action: "disable-all-staff" }
   | { action: "review-menu"; id: string; decision: "approved" | "rejected" }

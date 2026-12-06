@@ -44,7 +44,12 @@ function mutationValidationError(value: unknown): string | null {
     if (typeof value.address !== "string" || !value.address.trim() || value.address.trim().length > 500) invalidFields.push("address");
     if (typeof value.role !== "string" || !value.role.trim() || value.role.trim().length > 80) invalidFields.push("job title");
     if (value.phone_number !== undefined && value.phone_number !== null && (typeof value.phone_number !== "string" || value.phone_number.length > 40)) invalidFields.push("phone number");
+    if (value.password !== undefined && (typeof value.password !== "string" || value.password.length < 8 || value.password.length > 128)) invalidFields.push("new password (8–128 characters)");
     return invalidFields.length ? `Please check these staff fields: ${invalidFields.join(", ")}.` : null;
+  }
+  if (value.action === "delete-staff") {
+    if (!isUuid(value.id)) return "The selected staff record has an invalid ID.";
+    return null;
   }
   if (value.action === "set-staff-active") {
     if (!isUuid(value.id)) return "The selected staff record has an invalid ID. Refresh the Staff list and try again.";
@@ -174,15 +179,6 @@ async function updateStaff(admin: Supabase, mutation: Extract<OwnerMutation, { a
   if (!oldAuthEmail) return jsonError("The staff login does not have an email address.", 400);
 
   const emailChanged = oldAuthEmail.toLowerCase() !== email;
-  if (emailChanged) {
-    const { error } = await admin.auth.admin.updateUserById(mutation.id, {
-      email,
-      email_confirm: true,
-      user_metadata: { ...authLookup.data.user.user_metadata, full_name: fullName },
-    });
-    if (error) return jsonError(`Could not update the staff login email: ${error.message}`, 400);
-  }
-
   const { data: updatedStaff, error: staffError } = await admin.from("staff_profiles").update({
     full_name: fullName,
     email,
@@ -190,13 +186,7 @@ async function updateStaff(admin: Supabase, mutation: Extract<OwnerMutation, { a
     role,
     phone_number: phone,
   }).eq("id", mutation.id).select("id").maybeSingle();
-  if (staffError || !updatedStaff) {
-    const rollback = emailChanged
-      ? await admin.auth.admin.updateUserById(mutation.id, { email: oldAuthEmail, email_confirm: true })
-      : null;
-    const detail = rollback?.error ? ` Login rollback also failed: ${rollback.error.message}` : "";
-    return jsonError(`${staffError ? `Could not update staff: ${staffError.message}` : "Staff record was not found."}${detail}`, 500);
-  }
+  if (staffError || !updatedStaff) return jsonError(`${staffError ? `Could not update staff: ${staffError.message}` : "Staff record was not found."}`, 500);
 
   const { data: updatedProfile, error: profileError } = await admin.from("profiles").update({
     full_name: fullName,
@@ -204,20 +194,55 @@ async function updateStaff(admin: Supabase, mutation: Extract<OwnerMutation, { a
     phone,
   }).eq("id", mutation.id).select("id").maybeSingle();
   if (profileError || !updatedProfile) {
-    const [staffRollback, authRollback] = await Promise.all([
-      admin.from("staff_profiles").update(staffLookup.data).eq("id", mutation.id),
-      emailChanged
-        ? admin.auth.admin.updateUserById(mutation.id, {
-          email: oldAuthEmail,
-          email_confirm: true,
-          user_metadata: { ...authLookup.data.user.user_metadata, full_name: staffLookup.data.full_name },
-        })
-        : Promise.resolve({ error: null }),
-    ]);
-    const rollbackErrors = [staffRollback.error?.message, authRollback.error?.message].filter(Boolean);
+    const rollback = await admin.from("staff_profiles").update(staffLookup.data).eq("id", mutation.id);
     const cause = profileError ? `Staff details were saved, but the account profile could not be updated: ${profileError.message}` : "The linked account profile was not found.";
-    return jsonError(`${cause}${rollbackErrors.length ? ` Rollback also failed: ${rollbackErrors.join("; ")}` : ""}`, 500);
+    return jsonError(`${cause}${rollback.error ? ` Staff rollback also failed: ${rollback.error.message}` : ""}`, 500);
   }
+
+  const { error: authUpdateError } = await admin.auth.admin.updateUserById(mutation.id, {
+    ...(emailChanged ? { email, email_confirm: true } : {}),
+    ...(mutation.password ? { password: mutation.password } : {}),
+    user_metadata: { ...authLookup.data.user.user_metadata, full_name: fullName },
+  });
+  if (authUpdateError) {
+    const [staffRollback, profileRollback] = await Promise.all([
+      admin.from("staff_profiles").update(staffLookup.data).eq("id", mutation.id),
+      admin.from("profiles").update(profileLookup.data).eq("id", mutation.id),
+    ]);
+    const rollbackErrors = [staffRollback.error?.message, profileRollback.error?.message].filter(Boolean);
+    return jsonError(`Could not update the staff login: ${authUpdateError.message}${rollbackErrors.length ? ` Database rollback also failed: ${rollbackErrors.join("; ")}` : ""}`, 400);
+  }
+  return Response.json({ ok: true });
+}
+
+async function deleteStaff(admin: Supabase, id: string, ownerId: string) {
+  if (id === ownerId) return jsonError("You cannot delete the account you are currently using.", 400);
+
+  const { data: staff, error: lookupError } = await admin
+    .from("staff_profiles")
+    .select("id,is_active")
+    .eq("id", id)
+    .maybeSingle();
+  if (lookupError) return jsonError(`Could not load staff record: ${lookupError.message}`, 500);
+  if (!staff) return jsonError("Staff record was not found.", 404);
+
+  const { error: banError } = await admin.auth.admin.updateUserById(id, { ban_duration: "876000h" });
+  if (banError) return jsonError(`Could not block the staff login: ${banError.message}`, 400);
+
+  const { data: deleted, error: deleteError } = await admin
+    .from("staff_profiles")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (deleteError || !deleted) {
+    const rollback = await admin.auth.admin.updateUserById(id, {
+      ban_duration: staff.is_active ? "none" : "876000h",
+    });
+    const rollbackMessage = rollback.error ? ` Login rollback also failed: ${rollback.error.message}` : "";
+    return jsonError(`${deleteError ? `Could not delete staff record: ${deleteError.message}` : "Staff record was not found."}${rollbackMessage}`, 500);
+  }
+
   return Response.json({ ok: true });
 }
 
@@ -313,16 +338,14 @@ async function reviewBooking(admin: Supabase, mutation: Extract<OwnerMutation, {
   if (!booking) return jsonError("Booking was not found. Refresh and try again.", 404);
   if (!isAwaitingBookingApproval(booking.status)) return jsonError("This booking is no longer waiting for approval.", 409);
 
+  const nextStatus = mutation.decision === "approved" ? "waiting_call" : "cancelled";
   const { data, error } = await admin
     .from("customer_bookings")
-    .update({ status: mutation.decision })
+    .update({ status: nextStatus })
     .eq("id", mutation.id)
     .eq("status", booking.status)
     .select("id")
     .maybeSingle();
-  if (error?.code === "23514") {
-    return jsonError("The booking status constraint does not allow approval decisions yet. Run 20261206163000_booking_and_price_request_reviews.sql in the Supabase SQL Editor.", 400);
-  }
   if (error) return jsonError(`Could not review booking: ${error.message}`, 400);
   if (!data) return jsonError("Booking status changed. Refresh and try again.", 409);
   return Response.json({ ok: true });
@@ -358,6 +381,7 @@ export async function POST(request: Request) {
   const { admin, userId } = authorization;
   if (body.action === "create-staff") return createStaff(admin, body);
   if (body.action === "update-staff") return updateStaff(admin, body);
+  if (body.action === "delete-staff") return deleteStaff(admin, body.id, userId);
   if (body.action === "set-staff-active") return setStaffActive(admin, body.id, body.active);
   if (body.action === "disable-all-staff") return disableAllStaff(admin);
   if (body.action === "review-booking") return reviewBooking(admin, body);

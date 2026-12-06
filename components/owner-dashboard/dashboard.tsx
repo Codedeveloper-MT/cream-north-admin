@@ -6,7 +6,7 @@ import { sectionInfo } from "@/lib/owner-dashboard/types";
 import { getDashboardSectionName, getPendingReviewCounts, getSectionRows, mutateOwnerData } from "@/services/owner-dashboard-data";
 import { createClient } from "@/lib/supabase/client";
 import { Icon } from "./icon";
-import { ConfirmStaffDisableDialog, DataSection, Overview, Reports, StaffForm } from "./views";
+import { ConfirmStaffDeleteDialog, ConfirmStaffDisableDialog, DataSection, Overview, Reports, StaffForm } from "./views";
 
 const navigation: { name: SectionName; icon: "grid" | "users" | "chart" | "menu" | "calendar" | "report" | "utensils" }[] = [
   { name: "Overview", icon: "grid" },
@@ -25,6 +25,7 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
   const [searchOpen, setSearchOpen] = useState(false);
   const [staffForm, setStaffForm] = useState<StaffRow | null | undefined>();
   const [staffToDisable, setStaffToDisable] = useState<StaffRow | null | undefined>();
+  const [staffToDelete, setStaffToDelete] = useState<StaffRow | null>(null);
   const [mutationBusy, setMutationBusy] = useState(false);
   const [mutationMessage, setMutationMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
   const section = getDashboardSectionName(active);
@@ -75,6 +76,16 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
     );
   }
 
+  function confirmStaffDelete() {
+    const staff = staffToDelete;
+    if (!staff) return;
+    setStaffToDelete(null);
+    void runMutation(
+      { action: "delete-staff", id: staff.id },
+      `${staff.full_name} was removed from the staff list. Their login is blocked and history is retained.`,
+    );
+  }
+
   function downloadOrdersReport() {
     const reportRows = [
       ["Order", "Date", "Customer", "Status", "Payment", "Total"],
@@ -114,7 +125,7 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
         {notice && <div className="notice-popover"><strong>Notifications</strong><span>Live alerts will appear here when they’re configured.</span></div>}
         <div className="page-content">
           <div className="page-heading">
-            <div><span className="eyebrow">{active === "Overview" ? todayLabel : "CREAM NORTH · OWNER VIEW"}</span><h1>{active === "Overview" ? `Welcome, ${ownerName.split(" ")[0]}` : active}</h1><p>{active === "Overview" ? "A clear view of your restaurant, powered by Supabase." : active === "Reports" ? "Order activity and restaurant specials at a glance." : section ? sectionInfo[section].description : ""}</p></div>
+            <div><span className="eyebrow">{active === "Overview" ? todayLabel : "CREAM NORTH · OWNER VIEW"}</span><h1>{active === "Overview" ? `Welcome, ${ownerName.split(" ")[0]}` : active}</h1><p>{active === "Overview" ? "A clear view of your restaurant, powered by Supabase." : active === "Reports" ? "Filter full staff, sales, menu, order and booking records." : section ? sectionInfo[section].description : ""}</p></div>
             <div className="heading-actions">
               {active === "Staff" && <button className="primary-button compact-button" onClick={() => setStaffForm(null)}>Add staff</button>}
               {(active === "Orders" || active === "Reports") && <button className="primary-button compact-button" onClick={downloadOrdersReport}><Icon name="download" size={17} /> Export orders</button>}
@@ -130,6 +141,7 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
             query={query}
             onEditStaff={section === "Staff" ? setStaffForm : undefined}
             onSetStaffActive={section === "Staff" ? setStaffAccess : undefined}
+            onDeleteStaff={section === "Staff" ? setStaffToDelete : undefined}
             onReview={section === "Menu" || section === "Sales" || section === "Bookings" ? (id, type, decision) => {
               const action = type === "menu" ? "review-menu" : type === "sale" ? "review-sale" : type === "price-request" ? "review-price-request" : "review-booking";
               const target = type === "menu" ? "Menu item" : type === "sale" ? "Sale" : type === "price-request" ? "Price request" : "Booking";
@@ -164,6 +176,11 @@ export function Dashboard({ profile, data, dataLoading, onLogout, onRefresh }: {
         staffName={staffToDisable?.full_name ?? null}
         onCancel={() => setStaffToDisable(undefined)}
         onConfirm={confirmStaffDisable}
+      />}
+      {staffToDelete && <ConfirmStaffDeleteDialog
+        staffName={staffToDelete.full_name}
+        onCancel={() => setStaffToDelete(null)}
+        onConfirm={confirmStaffDelete}
       />}
     </div>
   );

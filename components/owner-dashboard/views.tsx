@@ -41,6 +41,36 @@ export function ConfirmStaffDisableDialog({ staffName, onCancel, onConfirm }: {
   </div>;
 }
 
+export function ConfirmStaffDeleteDialog({ staffName, onCancel, onConfirm }: {
+  staffName: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return <div className="confirm-modal-backdrop" onMouseDown={(event) => {
+    if (event.target === event.currentTarget) onCancel();
+  }}>
+    <section
+      className="confirm-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="staff-delete-title"
+      aria-describedby="staff-delete-description"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onCancel();
+      }}
+    >
+      <span className="confirm-modal-icon"><Icon name="lock" size={19} /></span>
+      <span className="eyebrow">STAFF ACCESS</span>
+      <h2 id="staff-delete-title">Remove this staff member?</h2>
+      <p id="staff-delete-description">This removes <strong>{staffName}</strong> from the staff list and blocks sign-in. Their linked account is retained to preserve menu and order history.</p>
+      <div className="confirm-modal-actions">
+        <button className="outline-button" type="button" onClick={onCancel} autoFocus>Cancel</button>
+        <button className="confirm-danger-button" type="button" onClick={onConfirm}>Remove staff</button>
+      </div>
+    </section>
+  </div>;
+}
+
 export function Overview({ data, query, onViewOrders }: { data: DashboardData; query: string; onViewOrders: () => void }) {
   const today = new Date();
   const todayOrders = data.orders.filter((order) => new Date(order.created_at).toDateString() === today.toDateString());
@@ -92,6 +122,7 @@ export function DataSection({
   query,
   onEditStaff,
   onSetStaffActive,
+  onDeleteStaff,
   onReview,
 }: {
   section: DataSectionName;
@@ -100,6 +131,7 @@ export function DataSection({
   query: string;
   onEditStaff?: (staff: StaffRow) => void;
   onSetStaffActive?: (staff: StaffRow | null, active: boolean) => void;
+  onDeleteStaff?: (staff: StaffRow) => void;
   onReview?: (id: string, type: "menu" | "sale" | "price-request" | "booking", decision: "approved" | "rejected") => void;
 }) {
   const [reviewFilter, setReviewFilter] = useState<"all" | "pending" | "approved" | "rejected" | "unpublished">("pending");
@@ -152,36 +184,134 @@ export function DataSection({
       const needsPublish = row.reviewStatus === "approved" && row.reviewNeedsPublish;
       return <td key={`${cell}-${cellIndex}`}>{cellIndex === 0 ? <><span className="row-avatar">{cell.split(/\s+/).map((word) => word[0]).join("").slice(0, 2)}</span><span className="table-primary">{cell}</span></> : isStatus ? <span className={`status-pill table-status ${statusClass(cell)}`}><i />{cell}</span> : <span className={isAmount ? "amount-cell" : "muted-cell"}>{cell}</span>}{hasReviewActions && <div className="review-actions"><button className="table-action" type="button" disabled={canReviewItem && row.reviewStatus === "approved" && !row.reviewNeedsPublish} onClick={() => onReview?.(row.id, reviewType, "approved")}>{needsPublish ? "Publish" : "Approve"}</button><button className="table-action table-action-danger" type="button" disabled={canReviewItem && row.reviewStatus === "rejected"} onClick={() => onReview?.(row.id, reviewType, "rejected")}>Reject</button></div>}</td>;
     })}
-      {section === "Staff" && onEditStaff && onSetStaffActive && <td className="row-actions"><button className="table-action" type="button" onClick={() => {
+      {section === "Staff" && onEditStaff && onSetStaffActive && onDeleteStaff && <td className="row-actions"><button className="table-action" type="button" onClick={() => {
         if (row.staff) onEditStaff(row.staff);
       }}>Edit</button><button className="table-action" type="button" disabled={!row.staff?.is_active} onClick={() => {
         if (row.staff) onSetStaffActive(row.staff, false);
       }}>Disable</button><button className="table-action" type="button" disabled={row.staff?.is_active} onClick={() => {
         if (row.staff) onSetStaffActive(row.staff, true);
-      }}>Enable</button></td>}
-    </tr>)}</tbody></table>{visibleRows.length === 0 && <div className="empty-search">{query ? `No results for “${query}”.` : reviewableSection && reviewFilter !== "all" ? reviewFilter === "unpublished" ? "No approved menu items are unpublished." : `No ${reviewFilter === "pending" ? `${sectionLabel} need approval` : `${reviewFilter} ${sectionLabel}`} found.` : `No ${section.toLowerCase()} records found.`}</div>}</div><div className="table-pagination"><span>Showing <strong>{visibleRows.length}</strong> records {reviewableSection ? reviewFilter === "all" ? query ? "· matching records" : `· all ${sectionLabel} statuses` : reviewFilter === "unpublished" ? "· approved but unavailable to customers" : `· ${reviewFilter === "pending" ? "awaiting approval" : reviewFilter}` : "· latest 500"}</span></div></>}
+      }}>Enable</button><button className="table-action table-action-danger" type="button" onClick={() => {
+        if (row.staff) onDeleteStaff(row.staff);
+      }}>Delete</button></td>}
+    </tr>)}</tbody></table>{visibleRows.length === 0 && <div className="empty-search">{query ? `No results for “${query}”.` : reviewableSection && reviewFilter !== "all" ? reviewFilter === "unpublished" ? "No approved menu items are unpublished." : `No ${reviewFilter === "pending" ? `${sectionLabel} need approval` : `${reviewFilter} ${sectionLabel}`} found.` : `No ${section.toLowerCase()} records found.`}</div>}</div><div className="table-pagination"><span>Showing <strong>{visibleRows.length}</strong> records {reviewableSection ? reviewFilter === "all" ? query ? "· matching records" : `· all ${sectionLabel} statuses` : reviewFilter === "unpublished" ? "· approved but unavailable to customers" : `· ${reviewFilter === "pending" ? "awaiting approval" : reviewFilter}` : "· all records"}</span></div></>}
   </section>;
 }
 
+type ReportTableProps = {
+  title: string;
+  headers: string[];
+  rows: string[][];
+  error?: string;
+};
+
+function ReportTable({ title, headers, rows, error }: ReportTableProps) {
+  const [page, setPage] = useState(0);
+  const pageSize = 25;
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const firstVisible = currentPage * pageSize;
+  const lastVisible = Math.min(firstVisible + pageSize, rows.length);
+
+  return <section className="panel report-table-panel">
+    <div className="panel-heading report-table-heading"><div><h2>{title}</h2><p>{error ? "Data could not be loaded" : `${rows.length} records`}</p></div></div>
+    {error ? <DataError message={error} /> : <div className="report-table-scroll">
+      <table className="report-table">
+        <thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
+        <tbody>
+          {rows.map((row, rowIndex) => <tr className={rowIndex < firstVisible || rowIndex >= lastVisible ? "report-overflow-row" : ""} key={`${row[0]}-${rowIndex}`}>
+            {row.map((cell, cellIndex) => <td key={`${cellIndex}-${cell}`}>{cell}</td>)}
+          </tr>)}
+        </tbody>
+      </table>
+      {rows.length === 0 && <div className="empty-search">No matching records.</div>}
+      {rows.length > pageSize && <div className="report-pagination">
+        <span>Showing {firstVisible + 1}–{lastVisible} of {rows.length}</span>
+        <div>
+          <button type="button" className="outline-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+          <button type="button" className="outline-button" disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</button>
+        </div>
+      </div>}
+    </div>}
+  </section>;
+}
+
+function reportStatusKey(value: string) {
+  return value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
+
+function reportDate(value: string) {
+  return value.slice(0, 10);
+}
+
 export function Reports({ data, onExport, onSavePdf }: { data: DashboardData; onExport: () => void; onSavePdf: () => void }) {
-  const weekly = getWeeklySeries(data.orders);
-  const weeklyTotal = weekly.reduce((sum, day) => sum + day.value, 0);
-  const weekStart = new Date();
-  weekStart.setHours(0, 0, 0, 0);
-  weekStart.setDate(weekStart.getDate() - 6);
-  const weeklyOrders = data.orders.filter((order) => new Date(order.created_at) >= weekStart);
-  const itemTotals = new Map<string, number>();
-  data.orderItems.forEach((item) => itemTotals.set(item.item_name, (itemTotals.get(item.item_name) ?? 0) + item.quantity));
-  const topItem = [...itemTotals.entries()].sort((a, b) => b[1] - a[1])[0];
-  const average = data.orders.length ? data.orders.reduce((sum, order) => sum + Number(order.total_amount ?? order.subtotal), 0) / data.orders.length : null;
-  return <div className="reports-grid">
-    <section className="panel report-highlight"><span className="eyebrow">PAST 7 DAYS</span><h2>Your week,<br />at a glance.</h2><p>Order revenue is calculated from customer orders in Supabase.</p><div className="report-highlight-stats"><div><small>REVENUE</small><strong>{data.errors.Orders ? "—" : money(weeklyTotal)}</strong></div><div><small>ORDERS</small><strong>{data.errors.Orders ? "—" : weeklyOrders.length}</strong></div></div><div className="report-actions"><button className="report-export" onClick={onExport}><Icon name="download" size={16} /> Export orders CSV</button><button className="report-export" onClick={onSavePdf}><Icon name="download" size={16} /> Save as PDF</button></div><div className="report-flower">✳</div></section>
-    <section className="panel report-list"><div className="panel-heading"><div><h2>At a glance</h2><p>From your Supabase records</p></div><Icon name="report" size={18} /></div>
-      <div className="report-stat"><span className="report-stat-icon stat-sage"><Icon name="chart" size={18} /></span><span><small>Average order · latest records</small><strong>{data.errors.Orders || average === null ? "—" : money(average)}</strong></span></div>
-      <div className="report-stat"><span className="report-stat-icon stat-peach"><Icon name="users" size={18} /></span><span><small>Active staff · latest 500</small><strong>{data.errors.Staff ? "—" : data.staff.filter((staff) => staff.is_active).length}</strong></span></div>
-      <div className="report-stat"><span className="report-stat-icon stat-blue"><Icon name="calendar" size={18} /></span><span><small>Upcoming bookings · loaded</small><strong>{data.errors.Bookings ? "—" : data.bookings.filter((booking) => booking.event_date >= dateKey(new Date())).length}</strong></span></div>
-      <div className="report-stat"><span className="report-stat-icon stat-lilac"><Icon name="utensils" size={18} /></span><span><small>Top ordered item · loaded orders</small><strong>{data.errors.Orders ? "—" : topItem?.[0] ?? "—"}</strong></span><span className="top-selling">{!data.errors.Orders && topItem ? `${topItem[1]} sold` : ""}</span></div>
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const statusOptions = [...new Set([
+    ...data.staff.map((staff) => staff.is_active ? "Active" : "Disabled"),
+    ...data.orders.map((order) => order.status),
+    ...data.menu.map((item) => item.status),
+    ...data.priceRequests.map((request) => request.status),
+    ...data.bookings.map((booking) => booking.status),
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const inDateRange = (value: string) => {
+    const date = reportDate(value);
+    return (!dateFrom || date >= dateFrom) && (!dateTo || date <= dateTo);
+  };
+  const matchesStatus = (value: string) => statusFilter === "all" || reportStatusKey(value) === statusFilter;
+  const staff = data.staff.filter((row) => inDateRange(row.created_at) && matchesStatus(row.is_active ? "Active" : "Disabled"));
+  const orders = data.orders.filter((row) => inDateRange(row.created_at) && matchesStatus(row.status));
+  const menu = data.menu.filter((row) => inDateRange(row.created_at) && matchesStatus(row.status));
+  const priceRequests = data.priceRequests.filter((row) => inDateRange(row.created_at) && matchesStatus(row.status));
+  const bookings = data.bookings.filter((row) => inDateRange(row.event_date) && matchesStatus(row.status));
+  const orderItemsByOrder = new Map<string, string[]>();
+  data.orderItems.forEach((item) => {
+    const items = orderItemsByOrder.get(item.order_id) ?? [];
+    items.push(`${item.item_name} ×${item.quantity}`);
+    orderItemsByOrder.set(item.order_id, items);
+  });
+  const specials = menu.filter((item) => item.is_on_sale
+    || Boolean(item.promotion_type?.trim())
+    || Boolean(item.promotion_note?.trim())
+    || Boolean(item.promotion_start_date)
+    || Boolean(item.promotion_end_date));
+  const menuNames = new Map(data.menu.map((item) => [item.id, item.name]));
+  const totalOrderValue = orders.reduce((sum, order) => sum + Number(order.total_amount ?? order.subtotal), 0);
+  const clearFilters = () => {
+    setDateFrom("");
+    setDateTo("");
+    setStatusFilter("all");
+  };
+
+  return <div className="reports-view">
+    <header className="report-header"><span className="eyebrow">CREAM NORTH · BUSINESS REPORT</span><h2>Restaurant activity</h2><p>Full staff, orders, sales, menu and booking records from Supabase. Date filters use booking event dates and creation dates for other records.</p></header>
+    <section className="report-filters" aria-label="Report filters">
+      <label>From date<input type="date" value={dateFrom} max={dateTo || undefined} onChange={(event) => setDateFrom(event.target.value)} /></label>
+      <label>To date<input type="date" value={dateTo} min={dateFrom || undefined} onChange={(event) => setDateTo(event.target.value)} /></label>
+      <label>Status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+        <option value="all">All statuses</option>
+        {statusOptions.map((status) => <option key={status} value={reportStatusKey(status)}>{status.replace(/[_-]+/g, " ")}</option>)}
+      </select></label>
+      <button className="outline-button" type="button" onClick={clearFilters}>Clear filters</button>
+      <div className="report-actions">
+        <button className="outline-button" type="button" onClick={onExport}><Icon name="download" size={15} /> Export orders CSV</button>
+        <button className="primary-button compact-button" type="button" onClick={onSavePdf}><Icon name="download" size={15} /> Save as PDF</button>
+      </div>
     </section>
+    <section className="report-summary" aria-label="Report totals">
+      <article><span>Total staff</span><strong>{data.errors.Staff ? "—" : data.staff.length}</strong><small>{data.errors.Staff ? "Unavailable" : `${data.staff.filter((row) => row.is_active).length} active`}</small></article>
+      <article><span>Filtered order value</span><strong>{data.errors.Orders ? "—" : money(totalOrderValue)}</strong><small>{data.errors.Orders ? "Unavailable" : `${orders.length} orders`}</small></article>
+      <article><span>Menu items</span><strong>{data.errors.Menu ? "—" : menu.length}</strong><small>{data.errors.Menu ? "Unavailable" : `${specials.length} specials in range`}</small></article>
+      <article><span>Bookings</span><strong>{data.errors.Bookings ? "—" : bookings.length}</strong><small>{data.errors.Bookings ? "Unavailable" : "Matching filters"}</small></article>
+    </section>
+    <div className="report-tables">
+      <ReportTable key="staff" title="Staff" headers={["Name", "Staff ID", "Email", "Role", "Access", "Added"]} rows={staff.map((row) => [row.full_name, row.staff_number, row.email ?? "—", row.role, row.is_active ? "Active" : "Disabled", reportDate(row.created_at)])} error={data.errors.Staff} />
+      <ReportTable key="orders" title="Orders and sales" headers={["Order", "Date", "Customer", "Items", "Order status", "Payment", "Total"]} rows={orders.map((row) => [row.order_number, reportDate(row.created_at), row.customer_name, orderItemsByOrder.get(row.id)?.join(", ") || row.fulfillment_method, row.status, [row.payment_status, row.payment_method].filter(Boolean).join(" · "), money(row.total_amount ?? row.subtotal)])} error={data.errors.Orders} />
+      <ReportTable key="specials" title="Menu specials" headers={["Item", "Offer", "Regular price", "Special price", "Promotion dates", "Review status"]} rows={specials.map((row) => [row.name, row.promotion_note || row.promotion_type || "Special", row.regular_price === null ? "—" : money(row.regular_price), money(row.price), [row.promotion_start_date, row.promotion_end_date].filter(Boolean).join(" – ") || "No dates set", row.status])} error={data.errors.Menu} />
+      <ReportTable key="price-requests" title="Menu price requests" headers={["Item", "Old price", "Requested price", "Request type", "Status", "Requested", "Reviewed"]} rows={priceRequests.map((row) => [menuNames.get(row.menu_item_id) ?? "Menu item unavailable", money(row.old_price), money(row.requested_price), row.is_sale ? row.promotion_note || row.promotion_type || "Special price" : "Price change", row.status, reportDate(row.created_at), row.reviewed_at ? reportDate(row.reviewed_at) : "—"])} error={data.errors.Sales} />
+      <ReportTable key="menu" title="Menu" headers={["Item", "Category", "Price", "Availability", "Review status", "Added"]} rows={menu.map((row) => [row.name, row.category ?? "Uncategorized", money(row.price), row.is_available ? "Available" : "Unavailable", row.status, reportDate(row.created_at)])} error={data.errors.Menu} />
+      <ReportTable key="bookings" title="Bookings" headers={["Reference", "Guest", "Event date", "Time", "Guests", "Venue", "Status"]} rows={bookings.map((row) => [row.booking_reference, row.customer_name, reportDate(row.event_date), shortTime(row.start_time), String(row.guest_count), row.venue, row.status])} error={data.errors.Bookings} />
+    </div>
   </div>;
 }
 
@@ -211,7 +341,8 @@ export function StaffForm({ staff, busy, onClose, onSave }: {
       role: String(formData.get("role") ?? "").trim(),
     };
     if (staff) {
-      onSave(values);
+      const password = String(formData.get("password") ?? "");
+      onSave({ ...values, ...(password ? { password } : {}) });
       return;
     }
     onSave({ ...values, password: String(formData.get("password") ?? "") });
@@ -229,6 +360,11 @@ export function StaffForm({ staff, busy, onClose, onSave }: {
           <label htmlFor="staff-password">Initial password</label>
           <input id="staff-password" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
           <small className="staff-form-hint">At least 8 characters. No email will be sent.</small>
+        </>}
+        {staff && <>
+          <label htmlFor="staff-password">New password</label>
+          <input id="staff-password" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} />
+          <small className="staff-form-hint">Leave blank to keep the current password.</small>
         </>}
         <label htmlFor="staff-address">Staff address</label>
         <textarea id="staff-address" name="address" defaultValue={staff?.address ?? ""} maxLength={500} required rows={3} />

@@ -8,15 +8,20 @@ import type {
   MenuRow,
   MenuItemPriceRequestRow,
   OrderRow,
+  OrderItemRow,
   OwnerProfile,
   OwnerMutation,
+  StaffRow,
   SectionName,
 } from "@/lib/owner-dashboard/types";
 
 type Supabase = SupabaseClient<Database>;
+type PageResult<T> = { data: T[]; error: string | null };
+type QueryPage<T> = (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 
 const zar = new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 2 });
 const priceRequestFields = "id,menu_item_id,requested_by,old_price,requested_price,status,reviewed_by,reviewed_at,created_at,is_sale,original_price,promotion_type,promotion_note,promotion_start_date,promotion_end_date";
+const pageSize = 500;
 
 export const displayError = (error: unknown) => error instanceof Error ? error.message : "An unexpected error occurred.";
 export const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -24,6 +29,52 @@ export const money = (value: number | null | undefined) => zar.format(Number(val
 export const shortDate = (value: string) => new Date(value).toLocaleDateString("en-ZA", { day: "numeric", month: "short" });
 export const dateTime = (value: string) => new Date(value).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const shortTime = (value: string) => value.slice(0, 5);
+
+async function loadAllPages<T>(loadPage: QueryPage<T>): Promise<PageResult<T>> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await loadPage(offset, offset + pageSize - 1);
+    if (error) return { data: [], error: error.message };
+    rows.push(...(data ?? []));
+    if (!data || data.length < pageSize) return { data: rows, error: null };
+  }
+}
+
+function loadAllStaff(client: Supabase) {
+  return loadAllPages<StaffRow>((from, to) => client
+    .from("staff_profiles")
+    .select("id,staff_number,full_name,email,phone_number,address,role,is_active,created_at")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to));
+}
+
+function loadAllOrders(client: Supabase) {
+  return loadAllPages<OrderRow>((from, to) => client
+    .from("customer_orders")
+    .select("id,order_number,customer_name,fulfillment_method,status,subtotal,delivery_fee,total_amount,payment_status,payment_method,created_at")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to));
+}
+
+function loadAllOrderItems(client: Supabase) {
+  return loadAllPages<OrderItemRow>((from, to) => client
+    .from("customer_order_items")
+    .select("id,order_id,menu_item_id,item_name,quantity,unit_price,line_total,created_at")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to));
+}
+
+function loadAllBookings(client: Supabase) {
+  return loadAllPages<BookingRow>((from, to) => client
+    .from("customer_bookings")
+    .select("id,booking_reference,customer_id,customer_name,customer_phone,customer_email,event_type,event_date,start_time,end_time,guest_count,venue,description,status,created_at")
+    .order("event_date", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to));
+}
 
 async function loadAllMenuItems(client: Supabase): Promise<{ data: MenuRow[]; error: string | null }> {
   const { data, error } = await client.auth.getSession();
@@ -42,7 +93,6 @@ async function loadAllMenuItems(client: Supabase): Promise<{ data: MenuRow[]; er
 
 async function loadAllPriceRequests(client: Supabase): Promise<{ data: MenuItemPriceRequestRow[]; error: string | null }> {
   const requests: MenuItemPriceRequestRow[] = [];
-  const pageSize = 500;
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await client
       .from("menu_item_price_requests")
@@ -57,40 +107,32 @@ async function loadAllPriceRequests(client: Supabase): Promise<{ data: MenuItemP
 }
 
 export async function loadDashboardData(client: Supabase): Promise<DashboardData> {
-  const [staffResult, orderResult, menuResult, priceRequestResult, bookingResult] = await Promise.all([
-    client.from("staff_profiles").select("id,staff_number,full_name,email,phone_number,address,role,is_active,created_at").order("created_at", { ascending: false }).limit(500),
-    client.from("customer_orders").select("id,order_number,customer_name,fulfillment_method,status,subtotal,delivery_fee,total_amount,payment_status,payment_method,created_at").order("created_at", { ascending: false }).limit(500),
+  const [staffResult, orderResult, orderItemResult, menuResult, priceRequestResult, bookingResult] = await Promise.all([
+    loadAllStaff(client),
+    loadAllOrders(client),
+    loadAllOrderItems(client),
     loadAllMenuItems(client),
     loadAllPriceRequests(client),
-    client.from("customer_bookings").select("id,booking_reference,customer_id,customer_name,customer_phone,customer_email,event_type,event_date,start_time,end_time,guest_count,venue,description,status,created_at").order("event_date", { ascending: false }).limit(500),
+    loadAllBookings(client),
   ]);
 
   const errors: DashboardData["errors"] = {};
-  if (staffResult.error) errors.Staff = `Could not load staff: ${staffResult.error.message}`;
-  if (orderResult.error) errors.Orders = `Could not load orders: ${orderResult.error.message}`;
+  if (staffResult.error) errors.Staff = `Could not load staff: ${staffResult.error}`;
+  if (orderResult.error) errors.Orders = `Could not load orders: ${orderResult.error}`;
+  if (orderItemResult.error) errors.Orders = `Could not load order items: ${orderItemResult.error}`;
   if (menuResult.error) {
     errors.Menu = `Could not load menu: ${menuResult.error}`;
   }
   if (priceRequestResult.error) errors.Sales = `Could not load price requests: ${priceRequestResult.error}`;
-  if (bookingResult.error) errors.Bookings = `Could not load bookings: ${bookingResult.error.message}`;
-
-  let orderItems: DashboardData["orderItems"] = [];
-  if (!orderResult.error && orderResult.data.length > 0) {
-    const itemsResult = await client
-      .from("customer_order_items")
-      .select("id,order_id,menu_item_id,item_name,quantity,unit_price,line_total,created_at")
-      .in("order_id", orderResult.data.map((order) => order.id));
-    if (itemsResult.error) errors.Orders = `Could not load order items: ${itemsResult.error.message}`;
-    else orderItems = itemsResult.data;
-  }
+  if (bookingResult.error) errors.Bookings = `Could not load bookings: ${bookingResult.error}`;
 
   return {
-    staff: staffResult.data ?? [],
-    orders: orderResult.data ?? [],
+    staff: staffResult.data,
+    orders: orderResult.data,
     menu: menuResult.error ? [] : menuResult.data,
     priceRequests: priceRequestResult.error ? [] : priceRequestResult.data,
-    bookings: bookingResult.data ?? [],
-    orderItems,
+    bookings: bookingResult.data,
+    orderItems: orderItemResult.data,
     errors,
   };
 }
@@ -249,8 +291,14 @@ export function getSectionRows(section: DataSectionName, data: DashboardData): D
       cells: [booking.customer_name, `${shortDate(booking.event_date)} · ${shortTime(booking.start_time)}`, `${booking.guest_count} guests`, booking.venue, booking.status],
     }));
   }
+  const orderItemsByOrder = new Map<string, string[]>();
+  data.orderItems.forEach((item) => {
+    const items = orderItemsByOrder.get(item.order_id) ?? [];
+    items.push(`${item.item_name} ×${item.quantity}`);
+    orderItemsByOrder.set(item.order_id, items);
+  });
   return data.orders.map((order) => {
-    const itemNames = data.orderItems.filter((item) => item.order_id === order.id).map((item) => `${item.item_name} ×${item.quantity}`).join(", ");
+    const itemNames = orderItemsByOrder.get(order.id)?.join(", ") ?? "";
     const payment = order.payment_method ? `${order.payment_status} · ${order.payment_method}` : order.payment_status;
     return {
       id: order.id,
