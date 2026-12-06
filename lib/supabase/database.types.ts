@@ -22,6 +22,7 @@ export type Database = {
         full_name: string;
         email: string | null;
         phone_number: string | null;
+        address: string | null;
         role: string;
         is_active: boolean;
         created_at: string;

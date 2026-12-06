@@ -1,6 +1,6 @@
 # Cream North Owner Dashboard
 
-The owner portal uses Supabase Auth for email/password sign-in and reads staff, menu, sales, and booking records through the authenticated Supabase client. Row-level security remains enabled; the browser uses only the Supabase publishable key.
+The owner portal uses Supabase Auth for email/password sign-in and reads staff, orders, menu specials, and booking records through the authenticated Supabase client. The Orders page shows customer orders; Sales shows staff-created specials stored in the menu promotion fields. Owners can approve or reject any menu item or special and can change a prior decision. They can also save staff records, update details, and disable staff logins. A report can be printed or saved to PDF from the browser. Row-level security remains enabled; the browser uses only the Supabase publishable key.
 
 ## Configure Supabase
 
@@ -17,7 +17,11 @@ The owner must have a Supabase Auth account and a matching `profiles` row whose 
 
 Allow the app’s reset-password callback in Supabase Auth URL configuration, for example `http://localhost:3000/reset-password` for local development and the corresponding production URL.
 
-Apply each migration in `supabase/migrations/` once, in timestamp order, using the Supabase SQL Editor. If the staff migration was already applied, apply only the newer profile grant migration. Its grant allows authenticated users to query `profiles`; the existing own-profile RLS policy still limits visible rows. The staff migration allows active admins, as determined by `is_active_staff_admin()`, to read staff rows; it does not grant writes or bypass RLS.
+Run the reviewed migrations in `supabase/migrations/` using the Supabase SQL Editor. To fix profile reads and enable the required staff address field, run `20261206081500_profiles_read_and_staff_address.sql`. It grants the browser `SELECT` on owner-read tables, grants the server-only `service_role` the specific profile/staff/menu operations used by the API, and adds `staff_profiles.address`. RLS remains enabled and still controls authenticated users' rows.
+
+Do not run `20261205205000_grant_authenticated_profile_read.sql`: it contains legacy account creation and password-reset SQL in addition to the profile grant. Do not use a bulk migration push until that legacy migration has been reviewed. The owner business-data migration lets authenticated users whose `profiles.role` is `owner` or `admin` read staff profiles, customer orders, order items, menu items, and bookings. It does not grant writes or bypass RLS. The staff migration also allows active admins, as determined by `is_active_staff_admin()`, to read staff rows.
+
+Staff changes are handled by the server-only `/api/owner/mutations` endpoint. It verifies the caller's Supabase access token and owner/admin role before using `SUPABASE_SERVICE_ROLE_KEY`; that key must remain server-only. Saving a staff member requires a password and creates a linked Supabase Auth account without sending an email. The owner can edit the staff login email and required address; email edits update Supabase Auth and the related database profiles. Disabling a staff member keeps the record and bans that Auth user; “Disable all staff” only affects rows in `staff_profiles`. The Menu page loads all menu items in pages rather than stopping at the latest 500.
 
 ## Run locally
 
@@ -27,3 +31,5 @@ npm run dev
 ```
 
 Run `npm run lint` and `npm run build -- --webpack` to validate changes on Windows.
+
+Dashboard and authentication UI components live under `components/`; Supabase dashboard queries and row formatting live in `services/owner-dashboard-data.ts`, with shared dashboard types in `lib/owner-dashboard/types.ts`.
