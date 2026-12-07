@@ -1,27 +1,99 @@
 # Cream North Owner Dashboard
 
-The owner portal uses Supabase Auth for email/password sign-in and reads staff, orders, price requests, and booking records through the authenticated Supabase client. Menu items load through the owner-verified `/api/owner/menu` endpoint so browser row-level security policies cannot silently hide them. The Orders page shows customer orders; Sales includes staff-created specials and menu price requests. Approving a menu item also sets it available to customers; rejecting it marks it unavailable. Owners can approve or reject specials, price requests, and bookings waiting for approval. Booking approval moves the customer workflow to `waiting_call`; rejection moves it to `cancelled`. Approving a price request atomically updates the menu price and sale details. Owners can create and edit staff records, set an optional new password, disable logins, and remove staff from the roster while retaining their linked account and historical records. Reports load all records in pages, support date and status filters, and can be printed or saved to PDF. Row-level security remains enabled; the browser uses only the Supabase publishable key.
+Cream North Owner Dashboard is a private restaurant management portal for Cream North owners and administrators. It provides a central workspace for monitoring restaurant operations and reviewing data maintained in Supabase.
 
-## Configure Supabase
+The dashboard is designed for:
 
-Set these public values in `.env.local`:
+- viewing the current restaurant overview and weekly order performance;
+- managing staff accounts and access;
+- monitoring customer orders and payments;
+- reviewing menu items, sales, specials, and price requests;
+- managing customer bookings and approval workflows;
+- creating paginated reports that can be exported or printed.
+
+## Features
+
+- Owner and administrator authentication with Supabase Auth
+- Password reset flow for authorized accounts
+- Staff creation, editing, activation, disabling, and removal
+- Staff login management through server-verified owner APIs
+- Customer order and order-item reports
+- Menu publishing and availability controls
+- Approval or rejection of menu items, specials, and price requests
+- Booking approval with customer workflow status updates
+- Date and status filters, search, CSV export, and print/PDF reports
+- Row-level security for protected Supabase data
+- Paginated loading for large staff, order, menu, request, and booking datasets
+
+## Technology
+
+- Next.js 16 and React 19
+- TypeScript
+- Supabase Auth, database, and Row Level Security
+- Tailwind CSS
+- Supabase migrations for schema and access-control changes
+
+## Application structure
+
+- `app/` - Next.js pages and server route handlers
+- `components/owner-dashboard/` - authentication and dashboard UI
+- `services/owner-dashboard-data.ts` - Supabase queries and dashboard formatting
+- `lib/owner-dashboard/` - shared dashboard types
+- `lib/supabase/` - Supabase client and generated database types
+- `app/api/owner/` - owner-verified server API endpoints
+- `supabase/migrations/` - database schema, policies, and security migrations
+
+## Prerequisites
+
+- Node.js and npm
+- A Supabase project
+- An owner or administrator account with a matching `profiles` row
+
+## Environment configuration
+
+Create `.env.local` in the project root:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 ```
 
-Keep the Supabase service-role key and payment-provider secrets server-only. Never prefix them with `NEXT_PUBLIC_` or import them into client components.
+For owner-only API mutations, also configure this server-side value:
 
-The owner must have a Supabase Auth account and a matching `profiles` row whose `id` is the Auth user ID and whose `role` is `owner` or `admin`. Account creation is intentionally not exposed in the portal.
+```env
+SUPABASE_SERVICE_ROLE_KEY=
+NEXT_PUBLIC_APP_URL=http://localhost:3000
+```
 
-Allow the app’s reset-password callback in Supabase Auth URL configuration, for example `http://localhost:3000/reset-password` for local development and the corresponding production URL.
+Keep `SUPABASE_SERVICE_ROLE_KEY` server-only. Never prefix it with `NEXT_PUBLIC_`, expose it to client components, or commit it to source control.
 
-Run the reviewed migrations in `supabase/migrations/` using the Supabase SQL Editor. To fix profile reads and enable the required staff address field, run `20261206081500_profiles_read_and_staff_address.sql`. It grants the browser `SELECT` on owner-read tables, grants the server-only `service_role` the specific profile/staff/menu/booking operations used by the API, and adds `staff_profiles.address`. To load and approve menu price requests in Sales, also run `20261206163000_booking_and_price_request_reviews.sql`. To allow the owner API to remove staff roster rows, run `20261206164500_owner_staff_deletion.sql`. To normalize legacy booking review statuses (so approved bookings use the customer workflow's `waiting_call` value), run `20261206170000_normalize_legacy_booking_review_statuses.sql`. RLS remains enabled and still controls authenticated users' rows.
+The owner account must exist in Supabase Auth and have a matching `profiles` row where:
 
-Do not run `20261205205000_grant_authenticated_profile_read.sql`: it contains legacy account creation and password-reset SQL in addition to the profile grant. Do not use a bulk migration push until that legacy migration has been reviewed. The owner business-data migration lets authenticated users whose `profiles.role` is `owner` or `admin` read staff profiles, customer orders, order items, menu items, and bookings. It does not grant writes or bypass RLS. The staff migration also allows active admins, as determined by `is_active_staff_admin()`, to read staff rows.
+- `id` is the Auth user ID;
+- `role` is `owner` or `admin`.
 
-Owner-only endpoints verify the caller's Supabase access token and owner/admin role before using `SUPABASE_SERVICE_ROLE_KEY`; that key must remain server-only. Saving a staff member requires a password and creates a linked Supabase Auth account without sending an email. The owner can edit the staff login email, required address, and optionally set a new password; email edits update Supabase Auth and the related database profiles. Disabling a staff member keeps the record and bans that Auth user; removing a staff member bans the login and deletes only the `staff_profiles` row, retaining the linked account for historical references. “Disable all staff” only affects rows in `staff_profiles`. Dashboard and report reads paginate staff, orders, order items, menu items, price requests, and bookings so reports are not limited to the latest 500 records.
+Account creation is not exposed in the dashboard.
+
+## Supabase setup
+
+Run the reviewed migrations in `supabase/migrations/` using the Supabase SQL Editor. Apply them in filename order. Relevant migrations cover profile reads, staff data and addresses, owner access to business records, booking and price-request reviews, staff removal, and legacy booking status normalization.
+
+Do not run `20261205205000_grant_authenticated_profile_read.sql` until it has been reviewed: it contains legacy account creation and password-reset SQL in addition to a profile grant.
+
+Before bulk migration pushes or deployments, confirm that:
+
+- the required profile, staff, menu, booking, order, and review migrations have been applied;
+- Row Level Security remains enabled;
+- owner and administrator access policies match the account roles;
+- the reset-password callback is registered in Supabase Auth.
+
+Example local callback:
+
+```text
+http://localhost:3000/reset-password
+```
+
+Use the corresponding production URL in deployed environments.
 
 ## Run locally
 
@@ -30,6 +102,17 @@ npm install
 npm run dev
 ```
 
-Run `npm run lint` and `npm run build -- --webpack` to validate changes on Windows.
+Open `http://localhost:3000`.
 
-Dashboard and authentication UI components live under `components/`; Supabase dashboard queries and row formatting live in `services/owner-dashboard-data.ts`, with shared dashboard types in `lib/owner-dashboard/types.ts`.
+## Validation
+
+```bash
+npm run lint
+npm run build -- --webpack
+```
+
+## Security behavior
+
+The browser uses the Supabase publishable key and authenticated session. Owner-only API endpoints verify the caller's access token and owner or administrator role before using the service-role key for privileged operations.
+
+The dashboard retains staff history where required: disabling a staff account deactivates login access, while removing a staff roster row blocks the login and retains historical database references.
