@@ -116,3 +116,9 @@ npm run build -- --webpack
 The browser uses the Supabase publishable key and authenticated session. Owner-only API endpoints verify the caller's access token and owner or administrator role before using the service-role key for privileged operations.
 
 The dashboard retains staff history where required: disabling a staff account deactivates login access, while removing a staff roster row blocks the login and retains historical database references.
+
+Owner email
+owner1@creamnorth.com
+Password
+Forgot password?
+Mp1l03n#l3
